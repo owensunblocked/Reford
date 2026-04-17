@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Full Discord Clone</title>
+
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js"></script>
+
+<style>
+body {margin:0;display:flex;height:100vh;font-family:sans-serif;background:#313338;color:white;}
+.servers{width:72px;background:#1e1f22;display:flex;flex-direction:column;align-items:center;padding-top:10px;}
+.server{width:48px;height:48px;background:#5865f2;border-radius:50%;margin:6px;display:flex;align-items:center;justify-content:center;cursor:pointer;}
+.channels{width:220px;background:#2b2d31;padding:10px;overflow:auto;}
+.channel{padding:6px;border-radius:5px;cursor:pointer;color:#b5bac1;}
+.channel:hover{background:#35373c;color:white;}
+.chat{flex:1;display:flex;flex-direction:column;}
+.messages{flex:1;overflow:auto;padding:10px;}
+.msg{margin-bottom:10px;}
+.input{display:flex;background:#383a40;padding:10px;}
+input{flex:1;padding:10px;border:none;border-radius:5px;background:#1e1f22;color:white;}
+button{margin-left:5px;background:#5865f2;border:none;padding:8px;color:white;border-radius:5px;}
+.users{width:200px;background:#2b2d31;padding:10px;}
+img{max-width:200px;border-radius:5px;}
+</style>
+</head>
+
+<body>
+
+<div id="login" style="position:absolute;width:100%;height:100%;background:#111;display:flex;justify-content:center;align-items:center;">
+<button onclick="login()">Login</button>
+</div>
+
+<div class="servers" id="servers"></div>
+
+<div class="channels">
+<h4>Channels</h4>
+<div id="channelList"></div>
+<input id="newChannel"><button onclick="addChannel()">+</button>
+
+<h4>DMs</h4>
+<div id="dmList"></div>
+</div>
+
+<div class="chat">
+<div class="messages" id="messages"></div>
+
+<div class="input">
+<input id="msg" oninput="typing()">
+<input type="file" id="file">
+<button onclick="send()">Send</button>
+</div>
+</div>
+
+<div class="users" id="users"></div>
+
+<script>
+const firebaseConfig={apiKey:"AIzaSyDh7FjqAOeP3WP8cohJOWeIlMnMVPCCWng",authDomain:"reford-67146.firebaseapp.com",projectId:"reford-67146"};
+firebase.initializeApp(firebaseConfig);
+
+const auth=firebase.auth();
+const db=firebase.firestore();
+
+let user,server="main",channel="general",dm=null;
+
+// LOGIN
+function login(){
+auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+}
+
+auth.onAuthStateChanged(u=>{
+if(u){user=u;login.style.display="none";init();}
+});
+
+// INIT
+function init(){
+loadServers();
+loadChannels();
+loadMessages();
+updateUsers();
+}
+
+// SERVERS
+function loadServers(){
+db.collection("servers").onSnapshot(snap=>{
+servers.innerHTML="";
+snap.forEach(doc=>{
+let d=document.createElement("div");
+d.className="server";
+d.innerText=doc.id[0];
+d.onclick=()=>{server=doc.id;loadChannels();};
+servers.appendChild(d);
+});
+});
+}
+
+// CHANNELS
+function addChannel(){
+db.collection("channels").doc(server+"-"+newChannel.value).set({server});
+}
+
+function loadChannels(){
+db.collection("channels").where("server","==",server).onSnapshot(snap=>{
+channelList.innerHTML="";
+snap.forEach(doc=>{
+let name=doc.id.split("-")[1];
+let d=document.createElement("div");
+d.className="channel";
+d.innerText="# "+name;
+d.onclick=()=>{channel=name;dm=null;loadMessages();};
+channelList.appendChild(d);
+});
+});
+}
+
+// SEND
+function send(){
+let text=msg.value;
+let file=document.getElementById("file").files[0];
+
+let data={user:user.displayName,uid:user.uid,time:Date.now(),server,channel};
+
+if(dm) data.dm=dm;
+if(text) data.text=text;
+
+if(file){
+let r=new FileReader();
+r.onload=()=>{data.file=r.result;db.collection("messages").add(data);};
+r.readAsDataURL(file);
+}else{
+db.collection("messages").add(data);
+}
+
+msg.value="";
+}
+
+// LOAD MESSAGES
+function loadMessages(){
+db.collection("messages").orderBy("time").onSnapshot(snap=>{
+messages.innerHTML="";
+snap.forEach(doc=>{
+let m=doc.data();
+
+if(dm){
+if(!(m.dm && (m.uid==dm || m.to==dm))) return;
+}else{
+if(m.server!=server||m.channel!=channel) return;
+}
+
+let div=document.createElement("div");
+div.className="msg";
+
+let time=new Date(m.time).toLocaleTimeString();
+
+div.innerHTML=`
+<b>${m.user}</b> <small>${time}</small><br>
+${m.text||""}
+${m.file?`<br><img src="${m.file}">`:""}
+<br>
+👍 ${m.likes||0}
+<button onclick="react('${doc.id}',${m.likes||0})">+</button>
+<button onclick="editMsg('${doc.id}','${m.text||""}')">Edit</button>
+<button onclick="del('${doc.id}')">Del</button>
+`;
+
+messages.appendChild(div);
+});
+
+messages.scrollTop=messages.scrollHeight;
+});
+}
+
+// REACT
+function react(id,l){db.collection("messages").doc(id).update({likes:l+1});}
+
+// EDIT
+function editMsg(id,old){
+let n=prompt("Edit",old);
+if(n) db.collection("messages").doc(id).update({text:n});
+}
+
+// DELETE
+function del(id){db.collection("messages").doc(id).delete();}
+
+// USERS
+function updateUsers(){
+db.collection("users").doc(user.uid).set({name:user.displayName});
+
+db.collection("users").onSnapshot(snap=>{
+users.innerHTML="<h4>Online</h4>";
+dmList.innerHTML="";
+snap.forEach(doc=>{
+let u=doc.data();
+users.innerHTML+=`<div>${u.name}</div>`;
+dmList.innerHTML+=`<div class='channel' onclick="openDM('${doc.id}')">${u.name}</div>`;
+});
+});
+}
+
+// DMS
+function openDM(id){
+dm=id;
+channel=null;
+loadMessages();
+}
+
+// TYPING
+function typing(){
+db.collection("typing").doc(user.uid).set({name:user.displayName});
+
+setTimeout(()=>{db.collection("typing").doc(user.uid).delete();},1500);
+}
+
+// NOTIFICATIONS
+let lastCount=0;
+db.collection("messages").onSnapshot(snap=>{
+if(snap.size>lastCount){
+document.title="(New) Chat";
+setTimeout(()=>document.title="Chat",2000);
+}
+lastCount=snap.size;
+});
+</script>
+
+</body>
+</html>
